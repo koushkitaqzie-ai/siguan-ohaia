@@ -25,16 +25,41 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.bot import reporter
 from app.models.bot import LiveWindowState
-from app.models.feed import ExchangeInstrument
 from app.models.live import PaperPlan, PaperPlanLeg, PlanCycle
 from app.models.portfolio import PortfolioPolicy, StrategyCalibration
-from app.models.simulation import DecisionRecord, Fill, Order
+from app.models.simulation import DecisionRecord, Fill, Instrument, Order
 
 WINDOW = timedelta(hours=48)
+
+
+async def fetch_recent_orders(
+    session: AsyncSession, since: datetime, *, limit: int = 8
+) -> list[tuple[Order, str, str | None]]:
+    """Recent orders with the instrument symbol and the submitting plan's name.
+
+    `Order.instrument_id` is a foreign key to `instruments` (the per-account
+    `Instrument` row) — NOT to `exchange_instruments`. The original query
+    joined `ExchangeInstrument.id == Order.instrument_id`, which never
+    matches, so this section always rendered "- none" and `plan_id` could
+    never be displayed. `plan_id` is a plain UUID without a FK (by design),
+    so the plan is LEFT-joined and callers fall back to the raw id when the
+    plan row no longer exists.
+    """
+    rows = (
+        await session.execute(
+            select(Order, Instrument.symbol, PaperPlan.name)
+            .join(Instrument, Instrument.id == Order.instrument_id)
+            .outerjoin(PaperPlan, PaperPlan.id == Order.plan_id)
+            .where(Order.created_at >= since)
+            .order_by(Order.created_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    return list(rows)
 
 
 async def _collect() -> dict:
@@ -201,17 +226,7 @@ async def _collect() -> dict:
                 )
             ).all()
         )
-        out["recent_orders"] = list(
-            (
-                await session.execute(
-                    select(Order, ExchangeInstrument.symbol_internal)
-                    .join(ExchangeInstrument, ExchangeInstrument.id == Order.instrument_id)
-                    .where(Order.created_at >= since)
-                    .order_by(Order.created_at.desc())
-                    .limit(8)
-                )
-            ).all()
-        )
+        out["recent_orders"] = await fetch_recent_orders(session, since)
         out["fills"] = list(
             (
                 await session.execute(
@@ -328,8 +343,16 @@ def render(data: dict) -> str:
     if not data["orders"]:
         lines.append("| - | - | 0 |")
     lines += ["", "### Latest orders", ""]
-    for order, symbol in data["recent_orders"]:
-        plan_ref = str(order.plan_id)[:8] if order.plan_id else "-"
+    for order, symbol, plan_name in data["recent_orders"]:
+        # Readable plan attribution: name + short id when the plan exists,
+        # the raw id for dangling plan_ids (no FK by design), "-" for legacy
+        # orders submitted before attribution existed.
+        if plan_name:
+            plan_ref = f"{plan_name} ({str(order.plan_id)[:8]})"
+        elif order.plan_id:
+            plan_ref = str(order.plan_id)[:8]
+        else:
+            plan_ref = "-"
         lines.append(
             f"- `{order.created_at:%m-%d %H:%M}` {symbol} {order.side} -> **{order.status}** "
             f"(plan={plan_ref})"
