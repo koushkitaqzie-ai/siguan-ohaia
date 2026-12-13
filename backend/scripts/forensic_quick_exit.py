@@ -31,9 +31,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models.feed import ExchangeInstrument
 from app.models.live import PaperPlan, PaperPlanLeg, PlanCycle
-from app.models.simulation import DecisionRecord, Fill, Order, Wallet
+from app.models.simulation import DecisionRecord, Fill, Instrument, Order, Wallet
 from app.services.live_loop import client_order_id
 from app.services.strategies import Signal
 
@@ -54,35 +53,41 @@ async def _collect() -> dict:
 
     async with session_factory() as session:
         # 1. The two orders by cid (+ window fallback so nothing is missed).
+        # Order.instrument_id FKs `instruments` — joining ExchangeInstrument
+        # here matched no rows and emptied this section (same bug as the
+        # bot-state report; fixed together). plan_id (no FK) is LEFT-joined
+        # so each order shows which plan submitted it.
         orders = list(
             (
                 await session.execute(
-                    select(Order, ExchangeInstrument.symbol_internal)
-                    .join(ExchangeInstrument, ExchangeInstrument.id == Order.instrument_id)
+                    select(Order, Instrument.symbol, PaperPlan.name)
+                    .join(Instrument, Instrument.id == Order.instrument_id)
+                    .outerjoin(PaperPlan, PaperPlan.id == Order.plan_id)
                     .where(
                         Order.client_order_id.in_([BUY_CID, SELL_CID]),
                     )
                 )
             ).all()
         )
-        seen = {o.client_order_id for o, _ in orders}
+        seen = {o.client_order_id for o, _, _ in orders}
         window_orders = list(
             (
                 await session.execute(
-                    select(Order, ExchangeInstrument.symbol_internal)
-                    .join(ExchangeInstrument, ExchangeInstrument.id == Order.instrument_id)
+                    select(Order, Instrument.symbol, PaperPlan.name)
+                    .join(Instrument, Instrument.id == Order.instrument_id)
+                    .outerjoin(PaperPlan, PaperPlan.id == Order.plan_id)
                     .where(
                         Order.created_at >= WINDOW_START,
                         Order.created_at <= WINDOW_END,
-                        ExchangeInstrument.symbol_internal == SYMBOL,
+                        Instrument.symbol == SYMBOL,
                     )
                     .order_by(Order.created_at)
                 )
             ).all()
         )
-        merged: dict[str, tuple[Order, str]] = {}
-        for o, sym in [*orders, *window_orders]:
-            merged[o.client_order_id] = (o, sym)
+        merged: dict[str, tuple[Order, str, str | None]] = {}
+        for o, sym, plan_name in [*orders, *window_orders]:
+            merged[o.client_order_id] = (o, sym, plan_name)
         out["orders"] = [
             {
                 "cid": o.client_order_id,
@@ -97,13 +102,16 @@ async def _collect() -> dict:
                 "avg_price": str(o.avg_fill_price) if o.avg_fill_price else None,
                 "reject": o.reject_reason,
                 "symbol": sym,
+                "plan": plan_name,
                 "account_id": str(o.account_id),
             }
-            for _, (o, sym) in sorted(merged.items(), key=lambda kv: kv[1][0].created_at or WINDOW_START)
+            for _, (o, sym, plan_name) in sorted(
+                merged.items(), key=lambda kv: kv[1][0].created_at or WINDOW_START
+            )
         ]
 
         # 2. Fills for those orders (full precision).
-        order_ids = [o.id for o, _ in merged.values()]
+        order_ids = [o.id for o, _, _ in merged.values()]
         fills = []
         if order_ids:
             fill_rows = (
@@ -259,16 +267,17 @@ def _render(data: dict) -> str:
         "",
         "## Orders (incident + window)",
         "",
-        "| created_at | side | status | avg price | qty/filled | cid | known |",
-        "|---|---|---|---|---|---|---|",
+        "| created_at | side | status | plan | avg price | qty/filled | cid | known |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for o in data["orders"]:
         lines.append(
-            f"| {o['created_at']} | {o['side']} | {o['status']} | {o['avg_price'] or '-'} "
+            f"| {o['created_at']} | {o['side']} | {o['status']} | {o.get('plan') or '-'} "
+            f"| {o['avg_price'] or '-'} "
             f"| {o['qty']}/{o['filled_qty']} | `{o['cid'][:18]}…` | {'YES' if o['known'] else '-'} |"
         )
     if not data["orders"]:
-        lines.append("| - | - | - | - | - | - | - |")
+        lines.append("| - | - | - | - | - | - | - | - |")
 
     lines += ["", "## Fills", ""]
     for f in data["fills"]:
