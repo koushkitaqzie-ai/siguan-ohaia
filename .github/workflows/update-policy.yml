@@ -1,6 +1,8 @@
 # Patch the active portfolio policy's scoring gates (dispatch-only).
-# Used for owner-approved policy changes, e.g. relaxing the paper gates
-# (min_trade_count / min_net_edge_bps) so the paper robot trades.
+# Used for owner-approved policy changes, e.g. tightening the paper gates
+# back to the coded defaults (min_trade_count=20 / min_net_edge_bps=10) so
+# only combinations with a positive post-cost edge and enough backtest
+# trades may open entries.
 name: Update portfolio policy
 
 on:

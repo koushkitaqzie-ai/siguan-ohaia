@@ -103,6 +103,22 @@ def test_rsi_pullback_enters_after_uptrend_pullback() -> None:
     assert strategy.decide(BarWindow.at_end(_bars(prices)), True) is Signal.HOLD
 
 
+def test_mid_probe_is_regime_gated() -> None:
+    """z25-mid entries must ride the regime gate: the mid horizon probe
+    (single source for provision legs, scans and significance) carries
+    regime_gate=True, so a build from probe params is RegimeGated and a
+    confirmed downtrend blocks the entry while exits still pass."""
+    from app.bot.reporter import HORIZON_PROBES
+
+    code, params = HORIZON_PROBES["mid"]
+    assert code == "trend_sma_cross"
+    assert params.get("regime_gate") is True
+    gated = build(code, "1.0.0", dict(params))
+    assert isinstance(gated, RegimeGated)
+    decline = _bars([D(100) - D(i) * D("0.5") for i in range(300)])
+    assert gated.decide(BarWindow.at_end(decline), False) is Signal.HOLD
+
+
 def test_rsi_pullback_rejects_bad_params() -> None:
     import pytest
 
