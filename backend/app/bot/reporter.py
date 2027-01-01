@@ -127,7 +127,11 @@ HORIZON_PROBES: dict[str, tuple[str, dict[str, Any]]] = {
     ),
     Horizon.MID.value: (
         "trend_sma_cross",
-        {"fast": 20, "slow": 50},
+        # regime-gated: trend entries only open in a confirmed TREND_UP
+        # regime (RegimeGated; exits/stop-loss are never gated). The flag
+        # rides in leg params, so provision enforces it on z25-mid legs
+        # and calibrations/significance evaluate the gated variant.
+        {"fast": 20, "slow": 50, "regime_gate": True},
     ),
     Horizon.LONG.value: (
         "breakout_donchian",

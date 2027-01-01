@@ -7,7 +7,7 @@ horizons in a single plan — each with one leg per watchlist symbol:
 - ``z25-ultra-short``: mean_reversion_zscore, enter_z -2.5 (picked by
   the comparative backtest, Issue #14)
 - ``z25-short``:       mean_reversion_zscore, enter_z -3.0 (Issue #14)
-- ``z25-mid``:         trend_sma_cross        (report defaults)
+- ``z25-mid``:         trend_sma_cross        (report defaults, regime-gated)
 - ``z25-long``:        breakout_donchian      (report defaults)
 
 Plan level: stop_loss 3%, risk_per_trade 1%, timeframe 1h, running.
@@ -84,6 +84,8 @@ PLAN_SPECS.append(
             "buy_level": 35,
             "sell_level": 75,
             "adx_min": 20,
+            # mid-horizon entries are regime-gated like z25-mid
+            "regime_gate": True,
         },
     }
 )

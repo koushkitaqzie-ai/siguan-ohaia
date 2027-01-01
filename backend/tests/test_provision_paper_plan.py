@@ -78,6 +78,9 @@ async def test_provision_creates_five_running_plans(db) -> None:
     assert by_name["z25-short"].params["enter_z"] == "-3.0"
     assert by_name["z25-short"].params["period"] == 30
     assert by_name["z25-mid"].params == dict(HORIZON_PROBES["mid"][1])
+    # both mid-horizon plans ride the regime gate (trend entries only in TREND_UP)
+    assert by_name["z25-mid"].params["regime_gate"] is True
+    assert by_name["rsi-momentum"].params["regime_gate"] is True
     assert by_name["z25-long"].params == dict(HORIZON_PROBES["long"][1])
     # momentum: sweep-picked overrides on top of the strategy defaults
     assert by_name["rsi-momentum"].params["rsi_period"] == 7
@@ -117,7 +120,8 @@ def test_plan_specs_build_and_anchor_to_reporter_probes() -> None:
             defaults = next(
                 entry["defaults"] for entry in strategies.catalogue() if entry["code"] == "rsi_pullback"
             )
-            assert set(spec["params"]) == set(defaults)
+            # catalogue defaults, plus the explicit regime_gate switch
+            assert set(spec["params"]) == set(defaults) | {"regime_gate"}
         else:
             probe_code, probe_params = HORIZON_PROBES[spec["horizon"]]
             assert spec["code"] == probe_code

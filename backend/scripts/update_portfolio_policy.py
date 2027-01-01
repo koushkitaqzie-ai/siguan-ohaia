@@ -7,6 +7,15 @@ Owner decision 2026-12-09: relax the paper gates (20 trades / +10 bps)
 to 5 trades / 0 bps so the paper robot actually trades, exercising the
 full order/fill/trailing path and feeding F1 with live decisions. The
 strict gates return before any real-money stage.
+
+Owner decision (later, after sustained PAPER losses): tighten the gates
+back to the coded defaults (20 trades / +10 bps net of spread, fees and
+slippage). With 5/0, combinations clear the scorer on a handful of
+backtest trades and a net edge of ~0 bps — inside the round-trip cost
+noise — so entries kept firing on legs whose calibrated edge was
+negative-to-marginal (see the calibration refresh report). Failing
+closed (no leg clears both gates) is preferable to trading on noise;
+exits and the stop-loss guard are unaffected by these entry gates.
 """
 
 from __future__ import annotations
